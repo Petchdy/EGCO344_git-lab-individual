@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link href="style.css" rel="stylesheet">
+    <title>Electricity Usage Dashboard - Thailand</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>⚡ Thailand Electricity Usage Dashboard</h1>
+            <p class="subtitle">Comprehensive Analysis of Provincial Electricity Consumption (2564-2566)</p>
+        </header>
+
+        <div class="controls">
+            <div class="control-group">
+                <label for="yearSelect">Year (Buddhist Era)</label>
+                <select id="yearSelect">
+                    <option value="2566">2566 (2023)</option>
+                    <option value="2565">2565 (2022)</option>
+                    <option value="2564">2564 (2021)</option>
+                </select>
+            </div>
+            <div class="control-group">
+                <label for="provinceSelect">Province</label>
+                <select id="provinceSelect">
+                    <option value="all">All Provinces</option>
+                </select>
+            </div>
+            <div class="control-group">
+                <label for="searchInput">Search Province</label>
+                <input type="text" id="searchInput" placeholder="Type to search...">
+            </div>
+        </div>
+
+        <div class="stats-grid" id="statsGrid"></div>
+
+        <div class="chart-container">
+            <h3 class="chart-title">Usage by Category</h3>
+            <canvas id="categoryChart"></canvas>
+        </div>
+
+        <div class="chart-container">
+            <h3 class="chart-title">Top 10 Provinces by Total Usage</h3>
+            <canvas id="provinceChart"></canvas>
+        </div>
+
+        <div class="chart-container">
+            <h3 class="chart-title">Year-over-Year Comparison</h3>
+            <canvas id="yearChart"></canvas>
+        </div>
+
+        <div class="province-table">
+            <h3 class="chart-title">Detailed Provincial Data</h3>
+            <table id="dataTable">
+                <thead>
+                    <tr>
+                        <th>Province</th>
+                        <th>Residential (kWh)</th>
+                        <th>Small Business (kWh)</th>
+                        <th>Large Business (kWh)</th>
+                        <th>Total Users</th>
+                        <th>Total Usage (kWh)</th>
+                    </tr>
+                </thead>
+                <tbody id="tableBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        let usageData = [];
+        let userData = [];
+        let charts = {};
+
+        // Load data
+        async function loadData() {
+            try {
+                const usageResponse = await fetch('electricity_usages_en.json');
+                const userResponse = await fetch('electricity_users_en.json');
+                
+                const usageJson = await usageResponse.json();
+                usageData = usageJson.Sheet1;
+                userData = await userResponse.json();
+                
+                populateProvinces();
+                updateDashboard();
+            } catch (error) {
+                console.error('Error loading data:', error);
+                document.querySelector('.container').innerHTML = '<div class="loading">Error loading data files</div>';
+            }
+        }
+
+        function populateProvinces() {
+            const select = document.getElementById('provinceSelect');
+            const provinces = [...new Set(usageData.map(d => d.province_name))].sort();
+            
+            provinces.forEach(province => {
+                const option = document.createElement('option');
+                option.value = province;
+                option.textContent = province;
+                select.appendChild(option);
+            });
+        }
+
+        function formatNumber(num) {
+            return new Intl.NumberFormat('en-US').format(Math.round(num));
+        }
+
+        function updateDashboard() {
+            const year = parseInt(document.getElementById('yearSelect').value);
+            const province = document.getElementById('provinceSelect').value;
+            
+            let filteredUsage = usageData.filter(d => d.year === year);
+            let filteredUsers = userData.filter(d => d.year === year);
+            
+            if (province !== 'all') {
+                filteredUsage = filteredUsage.filter(d => d.province_name === province);
+                filteredUsers = filteredUsers.filter(d => d.province_name === province);
+            }
+            
+            updateStats(filteredUsage, filteredUsers);
+            updateCategoryChart(filteredUsage);
+            updateProvinceChart(filteredUsage);
+            updateYearChart(province);
+            updateTable(filteredUsage, filteredUsers);
+        }
+
+        function updateStats(usage, users) {
+            const totalUsage = usage.reduce((sum, d) => sum + 
+                (d.residential_kwh + d.small_business_kwh + d.medium_business_kwh + 
+                 d.large_business_kwh + d.specialized_business_kwh), 0);
+            
+            const totalUsers = users.reduce((sum, d) => sum + 
+                (d.residential_count + d.small_business_count + d.medium_business_count + 
+                 d.large_business_count + d.specialized_business_count), 0);
+            
+            const avgPerUser = totalUsers > 0 ? totalUsage / totalUsers : 0;
+            const evCharging = usage.reduce((sum, d) => sum + (d.ev_charging_kwh || 0), 0);
+            
+            const statsHtml = `
+                <div class="stat-card">
+                    <div class="stat-label">Total Usage</div>
+                    <div class="stat-value">${formatNumber(totalUsage / 1000000)} <span class="stat-unit">GWh</span></div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">Total Users</div>
+                    <div class="stat-value">${formatNumber(totalUsers)} <span class="stat-unit">users</span></div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">Avg per User</div>
+                    <div class="stat-value">${formatNumber(avgPerUser)} <span class="stat-unit">kWh</span></div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">EV Charging</div>
+                    <div class="stat-value">${formatNumber(evCharging / 1000)} <span class="stat-unit">MWh</span></div>
+                </div>
+            `;
+            
+            document.getElementById('statsGrid').innerHTML = statsHtml;
+        }
+
+        function updateCategoryChart(usage) {
+            const categories = {
+                'Residential': usage.reduce((sum, d) => sum + d.residential_kwh, 0),
+                'Small Business': usage.reduce((sum, d) => sum + d.small_business_kwh, 0),
+                'Medium Business': usage.reduce((sum, d) => sum + d.medium_business_kwh, 0),
+                'Large Business': usage.reduce((sum, d) => sum + d.large_business_kwh, 0),
+                'Specialized': usage.reduce((sum, d) => sum + d.specialized_business_kwh, 0)
+            };
+            
+            if (charts.category) charts.category.destroy();
+            
+            const ctx = document.getElementById('categoryChart').getContext('2d');
+            charts.category = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: Object.keys(categories),
+                    datasets: [{
+                        data: Object.values(categories),
+                        backgroundColor: [
+                            '#667eea',
+                            '#764ba2',
+                            '#f093fb',
+                            '#4facfe',
+                            '#43e97b'
+                        ]
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            position: 'bottom'
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    return context.label + ': ' + formatNumber(context.parsed) + ' kWh';
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function updateProvinceChart(usage) {
+            const provinceData = usage.map(d => ({
+                name: d.province_name,
+                total: d.residential_kwh + d.small_business_kwh + d.medium_business_kwh + 
+                       d.large_business_kwh + d.specialized_business_kwh
+            })).sort((a, b) => b.total - a.total).slice(0, 10);
+            
+            if (charts.province) charts.province.destroy();
+            
+            const ctx = document.getElementById('provinceChart').getContext('2d');
+            charts.province = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: provinceData.map(d => d.name),
+                    datasets: [{
+                        label: 'Total Usage (GWh)',
+                        data: provinceData.map(d => d.total / 1000000),
+                        backgroundColor: '#667eea'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            display: false
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true
+                        }
+                    }
+                }
+            });
+        }
+
+        function updateYearChart(province) {
+            const years = [2564, 2565, 2566];
+            let data = years.map(year => {
+                let yearData = usageData.filter(d => d.year === year);
+                if (province !== 'all') {
+                    yearData = yearData.filter(d => d.province_name === province);
+                }
+                return yearData.reduce((sum, d) => sum + 
+                    (d.residential_kwh + d.small_business_kwh + d.medium_business_kwh + 
+                     d.large_business_kwh + d.specialized_business_kwh), 0) / 1000000;
+            });
+            
+            if (charts.year) charts.year.destroy();
+            
+            const ctx = document.getElementById('yearChart').getContext('2d');
+            charts.year = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: years.map(y => `${y} (${y - 543})`),
+                    datasets: [{
+                        label: 'Total Usage (GWh)',
+                        data: data,
+                        borderColor: '#667eea',
+                        backgroundColor: 'rgba(102, 126, 234, 0.1)',
+                        tension: 0.4,
+                        fill: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            display: false
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true
+                        }
+                    }
+                }
+            });
+        }
+
+        function updateTable(usage, users) {
+            const tbody = document.getElementById('tableBody');
+            const combined = usage.map(u => {
+                const user = users.find(usr => usr.province_code === u.province_code);
+                const totalUsers = user ? (user.residential_count + user.small_business_count + 
+                    user.medium_business_count + user.large_business_count + 
+                    user.specialized_business_count) : 0;
+                const totalUsage = u.residential_kwh + u.small_business_kwh + 
+                    u.medium_business_kwh + u.large_business_kwh + u.specialized_business_kwh;
+                
+                return {
+                    province: u.province_name,
+                    residential: u.residential_kwh,
+                    smallBusiness: u.small_business_kwh,
+                    largeBusiness: u.large_business_kwh,
+                    totalUsers: totalUsers,
+                    totalUsage: totalUsage
+                };
+            }).sort((a, b) => b.totalUsage - a.totalUsage);
+            
+            tbody.innerHTML = combined.map(d => `
+                <tr>
+                    <td>${d.province}</td>
+                    <td>${formatNumber(d.residential)}</td>
+                    <td>${formatNumber(d.smallBusiness)}</td>
+                    <td>${formatNumber(d.largeBusiness)}</td>
+                    <td>${formatNumber(d.totalUsers)}</td>
+                    <td><strong>${formatNumber(d.totalUsage)}</strong></td>
+                </tr>
+            `).join('');
+        }
+
+        // Event listeners
+        document.getElementById('yearSelect').addEventListener('change', updateDashboard);
+        document.getElementById('provinceSelect').addEventListener('change', updateDashboard);
+        document.getElementById('searchInput').addEventListener('input', (e) => {
+            const search = e.target.value.toLowerCase();
+            const select = document.getElementById('provinceSelect');
+            const options = Array.from(select.options);
+            
+            options.forEach(option => {
+                if (option.value === 'all' || option.textContent.toLowerCase().includes(search)) {
+                    option.style.display = '';
+                } else {
+                    option.style.display = 'none';
+                }
+            });
+        });
+
+        // Initialize
+        loadData();
+    </script>
+</body>
+</html>
